@@ -1,9 +1,8 @@
 # ============================================================
-# 多俯仰角+多速度模式画面采集系统
+# 多俯仰角+多速度模式画面采集系统 
 # 11条路线 x 4个俯仰角 x 3个速度模式 = 132个任务
-# 速度模式: 1=恒定1.0, 2=恒定0.6, 3=0.6起步每路径点+0.2最大1.2
+# 速度模式: 1=恒定4.32, 2=恒定2.59, 3=2.59-6
 # 采集频率: 10fps, 分辨率: 1280x720
-# 使用方法: py -3.6 multi_pitch_collector.py
 # ============================================================
 
 from __future__ import print_function
@@ -152,13 +151,14 @@ PITCH_ANGLES = [
 # ============================================================
 # 4. 速度模式定义 (3个模式)
 # ============================================================
-# 模式1: 恒定1.0  -> 4.32格/秒
-# 模式2: 恒定0.6  -> 2.59格/秒
-# 模式3: 0.6起步, 每经过一个路径点+0.2, 最大1.2 -> 2.59~5.18格/秒
+# 模式1: 恒定1.0  -> 4.32m/s
+# 模式2: 恒定0.6  -> 2.59m/s
+# 模式3: 0.6起步, 每经过一个路径点+0.2 move等效, 最大1.2 -> 2.59~6m/s
+# 注意: 当move>1.0时, 固定move=1.0并使用速度药水, 避免乘性叠加
 SPEED_MODES = [
-    {'id': 1, 'name': 'speedMode_1', 'type': 'constant',  'base_speed': 1.0, 'desc': '恒定1.0'},
-    {'id': 2, 'name': 'speedMode_2', 'type': 'constant',  'base_speed': 0.6, 'desc': '恒定0.6'},
-    {'id': 3, 'name': 'speedMode_3', 'type': 'accel',     'base_speed': 0.6, 'increment': 0.2, 'max_speed': 1.2, 'desc': '0.6起步+0.2最大1.2'},
+    {'id': 1, 'name': 'speedMode_1', 'type': 'constant',  'base_move': 1.0, 'desc': '恒定4.32m/s'},
+    {'id': 2, 'name': 'speedMode_2', 'type': 'constant',  'base_move': 0.6, 'desc': '恒定2.59m/s'},
+    {'id': 3, 'name': 'speedMode_3', 'type': 'accel',     'base_move': 0.6, 'increment_move': 0.2, 'max_move': 1.2, 'desc': '2.59~6m/s加速'},
 ]
 
 # 采集间隔: 0.1秒 = 10fps
@@ -188,7 +188,7 @@ for ridx, route in enumerate(ROUTES):
             sys.exit(1)
 
 print("=" * 60)
-print("多俯仰角+多速度模式画面采集程序")
+print("多俯仰角+多速度模式画面采集程序 ")
 print("路线数: {} | 俯仰角数: {} | 速度模式数: {}".format(
     len(ROUTES), len(PITCH_ANGLES), len(SPEED_MODES)))
 print("总任务数: {} (路线 x 角度 x 速度)".format(
@@ -197,7 +197,13 @@ print("采集频率: 10fps | 分辨率: 1280x720")
 print("根目录: " + os.path.abspath(FRAME_ROOT))
 print("=" * 60)
 for sm in SPEED_MODES:
-    print("  {}: {} ({}格/秒)".format(sm['name'], sm['desc'], sm['base_speed'] * BASE_WALK_SPEED))
+    if sm['type'] == 'constant':
+        actual_speed = sm['base_move'] * BASE_WALK_SPEED
+    else:
+        s_min = sm['base_move'] * BASE_WALK_SPEED
+        s_max = sm['max_move'] * BASE_WALK_SPEED
+        actual_speed = "{:.2f}~{:.2f}".format(s_min, s_max)
+    print("  {}: {} ({}m/s)".format(sm['name'], sm['desc'], actual_speed))
 for pa in PITCH_ANGLES:
     print("  pitch_{}: {} (MC pitch={})".format(pa['name'], pa['desc'], pa['mc_pitch']))
 print("=" * 60)
@@ -209,7 +215,7 @@ def GetMissionXML(start_x, start_z, start_yaw, start_pitch, time_limit_ms=300000
     xml_str = '''<?xml version="1.0" encoding="UTF-8" standalone="no" ?>
 <Mission xmlns="http://ProjectMalmo.microsoft.com" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance">
   <About>
-    <Summary>Multi-Pitch Multi-Speed Data Collection</Summary>
+    <Summary>Multi-Pitch Multi-Speed Data Collection (Fixed)</Summary>
   </About>
   <ServerSection>
     <ServerInitialConditions>
@@ -247,31 +253,33 @@ def GetMissionXML(start_x, start_z, start_yaw, start_pitch, time_limit_ms=300000
 
 
 # ============================================================
-# 8. 速度药水辅助函数
+# 8. 速度配置辅助函数 
 # ============================================================
-def get_potion_level_for_speed(move_speed):
-    """根据move命令值计算需要的速度药水等级
-    MC基础速度 move 1.0 = 4.317格/秒
-    速度药水每级+20%速度: 1级=1.2x, 2级=1.4x, ...
-    move 1.2 需要: 1.2/1.0 = 1.2倍 -> 药水1级(1.2x)
-    """
-    if move_speed <= 1.0:
-        return 0
-    ratio = move_speed / 1.0
-    # 每级药水+0.2, 向上取整
-    level = math.ceil((ratio - 1.0) / 0.2)
-    return max(1, level)
+def get_speed_config(target_move):
+    if target_move <= 1.0:
+        # 低于等于基础速度: 只用move, 不用药水
+        return target_move, 0
+    else:
+        # 高于基础速度: 固定move=1.0, 用药水补到目标速度
+        needed_ratio = target_move
+        level = math.ceil((needed_ratio - 1.0) / 0.2)
+        return 1.0, max(1, level)
 
-def apply_speed_potion(agent_host, move_speed):
-    """给玩家施加速度药水效果"""
-    level = get_potion_level_for_speed(move_speed)
+
+def get_actual_speed_multiplier(target_move):
+    """计算目标move对应的实际速度倍数"""
+    actual_move, potion_level = get_speed_config(target_move)
+    return actual_move * (1.0 + 0.2 * potion_level)
+
+
+def apply_speed_potion_level(agent_host, level):
+    """施加速度药水效果, 直接指定等级"""
     if level > 0:
-        # /effect @p speed 持续时间 等级
-        # 1000000秒 = 近似永久
         cmd = "/effect @p speed 1000000 {}".format(level)
         agent_host.sendCommand("chat " + cmd)
-        print("[药水] 速度药水等级={} (move={:.1f})".format(level, move_speed))
+        print("[药水] 速度药水等级={}".format(level))
         time.sleep(0.5)
+
 
 def clear_speed_potion(agent_host):
     """清除速度药水效果"""
@@ -295,9 +303,9 @@ class PitchSpeedNavigator(object):
 
         # 速度模式参数
         self.sm_type = speed_mode['type']
-        self.sm_base = speed_mode['base_speed']
-        self.sm_increment = speed_mode.get('increment', 0)
-        self.sm_max = speed_mode.get('max_speed', 1.0)
+        self.sm_base = speed_mode['base_move']
+        self.sm_increment = speed_mode.get('increment_move', 0)
+        self.sm_max = speed_mode.get('max_move', 1.0)
         self.sm_name = speed_mode['name']
 
         self.frame_count = 0
@@ -307,12 +315,13 @@ class PitchSpeedNavigator(object):
         self.path_idx = 0
         self.path_complete = False
         self.REACH_DIST = 1.0
-        self.current_speed = 0.0  # 实际格/秒
-        self.current_move = 0.0   # move命令值
+        self.current_speed = 0.0  # 实际m/s
+        self.current_move = 0.0   # 当前move命令值
+        self.current_potion = 0   # 当前药水等级
         self.record_lines = []
-        self.mission_start_time = 0.0  # 任务起始时间戳（秒）
+        self.mission_start_time = 0.0
 
-        # 后台保存线程（避免PNG保存阻塞采集）
+        # 后台保存线程
         self.save_queue = queue.Queue()
         self.save_thread = None
         self._save_running = False
@@ -331,9 +340,6 @@ class PitchSpeedNavigator(object):
         # 俯仰角校准
         self.pitch_calibrated = False
         self.last_pitch_check = 0
-
-        # 当前药水等级
-        self.current_potion_level = 0
 
     def grid_to_world(self, gx, gz):
         return float(gx), float(gz)
@@ -378,8 +384,8 @@ class PitchSpeedNavigator(object):
         self.turn_val = turn_val
         self.turn_start_time = time.time()
 
-    def get_move_speed(self):
-        """根据速度模式计算当前move命令值"""
+    def get_target_move(self):
+        """根据速度模式计算目标move等效值 (0.6=2.59, 1.0=4.32等)"""
         if self.sm_type == 'constant':
             return self.sm_base
         elif self.sm_type == 'accel':
@@ -387,15 +393,25 @@ class PitchSpeedNavigator(object):
             return min(speed, self.sm_max)
         return 1.0
 
-    def update_potion_if_needed(self, move_speed):
-        """如果move速度超过1.0, 更新药水等级"""
-        needed_level = get_potion_level_for_speed(move_speed)
-        if needed_level != self.current_potion_level:
-            if needed_level > 0:
-                apply_speed_potion(self.agent_host, move_speed)
+    def update_speed_config(self):
+        """根据当前目标move值, 更新move命令和药水等级, 返回(actual_move, potion_level)"""
+        target_move = self.get_target_move()
+        actual_move, potion_level = get_speed_config(target_move)
+
+        # 药水变化时重新施加
+        if potion_level != self.current_potion:
+            if potion_level > 0:
+                apply_speed_potion_level(self.agent_host, potion_level)
             else:
                 clear_speed_potion(self.agent_host)
-            self.current_potion_level = needed_level
+            self.current_potion = potion_level
+
+        self.current_move = actual_move
+        # 实际速度 = move * (1 + 0.2 * potion_level) * base_speed
+        speed_mult = actual_move * (1.0 + 0.2 * potion_level)
+        self.current_speed = speed_mult * BASE_WALK_SPEED
+
+        return actual_move, potion_level
 
     # ====== 俯仰角控制 ======
     def calibrate_pitch(self):
@@ -474,11 +490,12 @@ class PitchSpeedNavigator(object):
             self.path_idx += 1
             self.waypoints_passed += 1
 
-            # 更新药水 (加速模式速度可能增加)
-            new_speed = self.get_move_speed()
-            self.update_potion_if_needed(new_speed)
-            print("[速度] move={:.1f} -> {:.2f}格/秒 (经过{}个点)".format(
-                new_speed, new_speed * BASE_WALK_SPEED, self.waypoints_passed))
+            # 更新速度配置 (加速模式速度可能增加)
+            self.update_speed_config()
+            target_move = self.get_target_move()
+            print("[速度] target_move={:.2f} -> actual_move={:.2f} + potion={} -> {:.2f}m/s (经过{}个点)".format(
+                target_move, self.current_move, self.current_potion,
+                self.current_speed, self.waypoints_passed))
 
             if self.path_idx < len(self.path):
                 self.target_wp_idx = self.path[self.path_idx]
@@ -504,6 +521,8 @@ class PitchSpeedNavigator(object):
                 if abs(diff) < 2.0:
                     self.agent_host.sendCommand("turn 0")
                     self.nav_state = "MOVE"
+                    # 进入MOVE前确保速度配置正确
+                    self.update_speed_config()
                 else:
                     self.start_turn(curr_yaw, target_yaw)
                     print("[转向] Yaw={:.1f} -> {:.1f} 差={:.1f}".format(
@@ -519,17 +538,14 @@ class PitchSpeedNavigator(object):
                     self.turn_start_time = 0
                 else:
                     self.nav_state = "MOVE"
+                    self.update_speed_config()
             else:
                 self.agent_host.sendCommand("turn " + str(self.turn_val * self.turn_direction))
 
-        # MOVE状态: 直线走, 不减速
+        # MOVE状态: 直线走
         else:
-            move_cmd = self.get_move_speed()
-            self.current_move = move_cmd
-            self.current_speed = move_cmd * BASE_WALK_SPEED
-
-            # 如果需要, 更新药水
-            self.update_potion_if_needed(move_cmd)
+            # 确保速度配置是最新的
+            actual_move, _ = self.update_speed_config()
 
             # 微调转向校准
             diff = self.angle_diff(curr_yaw, target_yaw)
@@ -540,7 +556,7 @@ class PitchSpeedNavigator(object):
             else:
                 turn_cmd = 0.4 * (1.0 if diff > 0 else -1.0)
 
-            self.agent_host.sendCommand("move " + str(move_cmd))
+            self.agent_host.sendCommand("move " + str(actual_move))
             if turn_cmd != 0.0:
                 self.agent_host.sendCommand("turn " + str(turn_cmd))
             else:
@@ -551,7 +567,6 @@ class PitchSpeedNavigator(object):
 
     # ====== 后台保存线程 ======
     def _save_worker(self):
-        """后台线程：从队列取帧数据并保存PNG"""
         while self._save_running or not self.save_queue.empty():
             try:
                 item = self.save_queue.get(timeout=0.5)
@@ -572,25 +587,21 @@ class PitchSpeedNavigator(object):
             self.save_queue.task_done()
 
     def start_save_thread(self):
-        """启动后台保存线程"""
         self._save_running = True
         self.save_thread = threading.Thread(target=self._save_worker)
         self.save_thread.daemon = True
         self.save_thread.start()
 
     def stop_save_thread(self):
-        """停止后台保存线程（等待队列清空）"""
         self._save_running = False
         if self.save_thread:
             self.save_thread.join(timeout=60)
 
     def queue_size(self):
-        """当前待保存的帧数"""
         return self.save_queue.qsize()
 
     # ====== 画面保存 ======
     def saveFrame(self, world_state, obs, capture_time):
-        """Queue exactly one newest video frame for this sampling instant."""
         if not world_state.video_frames:
             return False
 
@@ -600,7 +611,6 @@ class PitchSpeedNavigator(object):
             self.route_num, self.pitch_name, self.frame_count)
         rel_time = capture_time - self.mission_start_time
 
-        # Copy while the Malmo world state is valid; PNG writing stays off the control loop.
         pixels_copy = bytes(frame.pixels)
         self.save_queue.put((img_name, frame.width, frame.height, pixels_copy, rel_time))
 
@@ -611,8 +621,13 @@ class PitchSpeedNavigator(object):
             yaw = obs.get(u'Yaw', 0)
             pitch = obs.get(u'Pitch', 0)
             facing = self.normalize_yaw(yaw)
+
+            speed_logged = self.current_speed
+            if self.current_speed > 0 and self.current_potion > 0:
+                speed_logged = self.current_move * (1.0 + 0.2 * (self.current_potion + 1)) * BASE_WALK_SPEED
+
             record_line = "{:<30}  Time:{:>8.3f}  X:{:>8.2f}  Y:{:>8.2f}  Z:{:>8.2f}    Facing:{:>6.1f}    Pitch:{:>6.1f}    Speed:{:>6.2f}".format(
-                img_name + ":", rel_time, x, y, z, facing, pitch, self.current_speed)
+                img_name + ":", rel_time, x, y, z, facing, pitch, speed_logged)
             self.record_lines.append(record_line)
         return True
 
@@ -632,8 +647,6 @@ class PitchSpeedNavigator(object):
 # 10. 单条路线+俯仰角+速度模式执行函数
 # ============================================================
 def run_task(agent_host, route_idx, route, route_name, pitch_config, speed_mode):
-    """执行单个任务: 路线 + 俯仰角 + 速度模式"""
-
     # 目录: city_vpr_dataset/speedMode_1/route1/pitch_0/
     task_dir = os.path.join(FRAME_ROOT, speed_mode['name'], route_name, "pitch_" + pitch_config['name'])
     if not os.path.exists(task_dir):
@@ -669,7 +682,12 @@ def run_task(agent_host, route_idx, route, route_name, pitch_config, speed_mode)
     print("路径: W" + " -> W".join(map(str, route)))
     print("起点: W{} 世界坐标({:.0f}, {:.0f}) Yaw={:.1f} Pitch={}".format(
         start_wp, start_wx, start_wz, start_yaw, start_pitch))
-    print("速度: {} ({:.2f}格/秒)".format(speed_mode['desc'], speed_mode['base_speed'] * BASE_WALK_SPEED))
+    actual_base = speed_mode['base_move'] * BASE_WALK_SPEED
+    if speed_mode['type'] == 'accel':
+        actual_max = speed_mode['max_move'] * BASE_WALK_SPEED
+        print("速度: {} ({:.2f}~{:.2f}m/s)".format(speed_mode['desc'], actual_base, actual_max))
+    else:
+        print("速度: {} ({:.2f}m/s)".format(speed_mode['desc'], actual_base))
     print("截图目录: {}".format(task_dir))
     print("图片命名: r{}_pitch{}_序号.png".format(route_idx + 1, pitch_config['name']))
     print("=" * 60)
@@ -708,13 +726,6 @@ def run_task(agent_host, route_idx, route, route_name, pitch_config, speed_mode)
             print("\n错误:", err.text)
     print("\n任务开始!")
 
-    # 等待画面稳定
-    print("3秒后开始...", end="")
-    for i in range(3, 0, -1):
-        print(" {}".format(i), end="")
-        time.sleep(1)
-    print(" 开始!")
-
     # 用/tp命令设置精确位置和俯仰角
     tp_cmd = "/tp @p {:.1f} 8 {:.1f} {:.1f} {}".format(
         start_wx, start_wz, start_yaw, start_pitch)
@@ -722,23 +733,20 @@ def run_task(agent_host, route_idx, route, route_name, pitch_config, speed_mode)
     time.sleep(1)
     print("[TP] 已设置位置和俯仰角: pitch={}".format(start_pitch))
 
-    # 如果是加速模式且初始速度>1.0, 施加药水
+    # 初始化导航器
     nav = PitchSpeedNavigator(agent_host, task_dir, route_idx + 1, pitch_config, speed_mode)
     nav.set_path(route)
 
-    # 初始药水 (模式3起步0.6不需要药水, 但如果模式变化需要)
-    initial_speed = nav.get_move_speed()
-    if initial_speed > 1.0:
-        apply_speed_potion(agent_host, initial_speed)
-        nav.current_potion_level = get_potion_level_for_speed(initial_speed)
+    # 初始速度配置
+    nav.update_speed_config()
 
     # 主循环: 导航 + 采集 (10fps)
-    # monotonic() is unaffected by wall-clock adjustments and supplies a fixed 10 fps timeline.
     nav.mission_start_time = time.monotonic()
     nav.start_save_thread()
     next_capture_time = nav.mission_start_time
+
+    capture_started = False
     while world_state.is_mission_running:
-        # Keep the original Malmo control cadence. Faster polling can starve the game client.
         time.sleep(0.05)
         world_state = agent_host.getWorldState()
         if world_state.is_mission_running:
@@ -749,26 +757,27 @@ def run_task(agent_host, route_idx, route, route_name, pitch_config, speed_mode)
             for err in world_state.errors:
                 print("[Malmo错误] " + err.text)
 
+            # 导航
+            if obs:
+                nav.act(obs)
+                # 角色进入MOVE状态后才开始截图
+                if not capture_started and nav.nav_state == "MOVE":
+                    capture_started = True
+                    nav.mission_start_time = time.monotonic() + 0.3
+                    next_capture_time = nav.mission_start_time
+                    print("[采集] 角色已开始运动, 开始截图")
+
             # 采集画面 (10fps, 只在路径未完成时采集)
             curr_time = time.monotonic()
-            if not nav.path_complete and curr_time >= next_capture_time:
-                # Do not advance the schedule until a real Malmo video frame was queued.
+            if capture_started and not nav.path_complete and curr_time >= next_capture_time:
                 if nav.saveFrame(world_state, obs, curr_time):
-                    # Advance from the scheduled deadline, not from processing completion.
-                    # This removes the 0.12-0.13 s drift seen in record.txt.
                     next_capture_time += CAPTURE_INTERVAL
                     while next_capture_time <= curr_time:
                         next_capture_time += CAPTURE_INTERVAL
 
-            # 导航
-            # Navigation uses the original control-loop cadence.
-            if obs:
-                nav.act(obs)
-
             # 路径完成后结束
             if nav.path_complete:
                 print("已到达终点, 结束当前任务...")
-                # 清除药水
                 clear_speed_potion(agent_host)
                 agent_host.sendCommand("quit")
                 while world_state.is_mission_running:
@@ -779,8 +788,9 @@ def run_task(agent_host, route_idx, route, route_name, pitch_config, speed_mode)
             # 进度打印
             if nav.frame_count > 0 and nav.frame_count % 25 == 0:
                 curr_pitch = obs.get(u'Pitch', 0) if obs else 0
-                print("[导航中] {}帧 | pitch={:.1f}° | move={:.1f} | speed={:.2f}格/秒".format(
-                    nav.frame_count, curr_pitch, nav.current_move, nav.current_speed))
+                print("[导航中] {}帧 | pitch={:.1f}° | move={:.2f} | potion={} | speed={:.2f}m/s".format(
+                    nav.frame_count, curr_pitch, nav.current_move,
+                    nav.current_potion, nav.current_speed))
 
     # 清除药水 (防止残留)
     clear_speed_potion(agent_host)
@@ -803,9 +813,36 @@ def run_task(agent_host, route_idx, route, route_name, pitch_config, speed_mode)
 # 11. 主程序
 # ============================================================
 if __name__ == "__main__":
+    # ============================================================
+    # 先解析我们自定义的参数，过滤掉后再传给 Malmo
+    # ============================================================
+    # 测试模式: py -3.6 multi_pitch_collector_fixed.py --test route=1 speed=3 pitch=0
+    # 只跑某个速度模式: py -3.6 multi_pitch_collector_fixed.py --speed-only=3
+    test_mode = False
+    test_route = 0
+    test_speed = 0
+    test_pitch = 0
+    speed_only = None  # None = 跑全部, 数字 = 只跑该速度模式
+
+    # 收集 Malmo 能识别的参数（脚本名 + 非自定义参数）
+    malmo_args = [sys.argv[0]]
+    for arg in sys.argv[1:]:
+        if arg.startswith('--test'):
+            test_mode = True
+        elif arg.startswith('--speed-only='):
+            speed_only = int(arg.split('=')[1]) - 1
+        elif arg.startswith('route='):
+            test_route = int(arg.split('=')[1]) - 1
+        elif arg.startswith('speed='):
+            test_speed = int(arg.split('=')[1]) - 1
+        elif arg.startswith('pitch='):
+            test_pitch = int(arg.split('=')[1])
+        else:
+            malmo_args.append(arg)
+
     agent_host = MalmoPython.AgentHost()
     try:
-        agent_host.parse(sys.argv)
+        agent_host.parse(malmo_args)
     except RuntimeError as e:
         print("启动参数错误:", e)
         sys.exit(1)
@@ -823,7 +860,7 @@ if __name__ == "__main__":
     enable_cheats_in_world()
     print("=" * 60)
 
-    print("\n多俯仰角+多速度模式画面采集程序")
+    print("\n多俯仰角+多速度模式画面采集程序 (修复版)")
     print("路线数: {} | 俯仰角数: {} | 速度模式数: {}".format(
         len(ROUTES), len(PITCH_ANGLES), len(SPEED_MODES)))
     print("总任务数: {} (路线 x 角度 x 速度)".format(
@@ -831,23 +868,7 @@ if __name__ == "__main__":
     print("根目录: " + os.path.abspath(FRAME_ROOT))
     print("=" * 60)
 
-    # 测试模式: py -3.6 multi_pitch_collector.py --test route=1 speed=1 pitch=0
-    test_mode = False
-    test_route = 0
-    test_speed = 0
-    test_pitch = 0
-    for arg in sys.argv[1:]:
-        if arg.startswith('--test'):
-            test_mode = True
-        elif arg.startswith('route='):
-            test_route = int(arg.split('=')[1]) - 1  # 转0-based
-        elif arg.startswith('speed='):
-            test_speed = int(arg.split('=')[1]) - 1
-        elif arg.startswith('pitch='):
-            test_pitch = int(arg.split('=')[1])
-
     if test_mode:
-        # 找到对应pitch配置
         test_pa = None
         for pa in PITCH_ANGLES:
             if int(pa['name']) == test_pitch:
@@ -873,28 +894,22 @@ if __name__ == "__main__":
         sys.exit(0)
 
     # 依次执行: 每条路线 x 每个速度模式 x 每个俯仰角
+    # 如果指定了 --speed-only=N，只跑第N个速度模式
+    target_speeds = SPEED_MODES
+    if speed_only is not None:
+        target_speeds = [SPEED_MODES[speed_only]]
+        print("\n[速度过滤模式] 只跑 speedMode_{}".format(speed_only + 1))
+        print("=" * 60)
+
     results = []
     for i, route in enumerate(ROUTES):
         route_name = ROUTE_NAMES[i]
-        for sm in SPEED_MODES:
+        for sm in target_speeds:
             for pa in PITCH_ANGLES:
                 frame_count = run_task(agent_host, i, route, route_name, pa, sm)
                 results.append((route_name, sm['name'], "pitch_" + pa['name'], frame_count))
-
-                # 任务之间等待5秒
-                print("\n等待5秒后开始下一个任务...")
-                time.sleep(5)
-
-    # ====== 单独调试 (取消注释即可) ======
-    # route_idx = 0       # 第1条路线
-    # sm_idx = 0          # 0=speedMode_1, 1=speedMode_2, 2=speedMode_3
-    # pa_idx = 3          # 0=pitch_90(下方), 1=60, 2=30, 3=pitch_0(前方)
-    # route = ROUTES[route_idx]
-    # route_name = ROUTE_NAMES[route_idx]
-    # sm = SPEED_MODES[sm_idx]
-    # pa = PITCH_ANGLES[pa_idx]
-    # frame_count = run_task(agent_host, route_idx, route, route_name, pa, sm)
-    # results = [(route_name, sm['name'], "pitch_" + pa['name'], frame_count)]
+                print("\n等待1秒后开始下一个任务...")
+                time.sleep(1)
 
     # 打印总结
     print("\n" + "=" * 60)
