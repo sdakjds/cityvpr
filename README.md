@@ -42,11 +42,6 @@ Malmo\Malmo-0.36.0-Windows-64bit_withBoost_Python3.6\Minecraft\run\saves
 | `generate_city_map.py` | Generates `city_map.svg` — full city map with roads, buildings, and waypoints |
 | `generate_route_maps.py` | Generates 11 individual route SVGs in `route_maps/` directory |
 
-### Quality Check
-
-| Script | Description |
-|--------|-------------|
-| `check_data_quality.py` | Validates data quality — frame counts, coordinate continuity, speed distribution, frame rate stability |
 
 ## Usage
 
