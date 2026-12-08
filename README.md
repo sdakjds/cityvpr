@@ -1,12 +1,12 @@
 # CityVPR Dataset Tools
 
-Collection of scripts for generating and analyzing the **CityVPR Dataset** — a multi-pitch multi-speed dataset for embodied spatial cognition evaluation in a virtual urban environment.
+Collection of scripts for generating and analyzing the **City Dataset** — Multi-pitch multi-speed visual navigation dataset for spatial cognition in virtual urban environment.
 
 ## Dataset
 
-The full dataset (57,349 frames, ~12.25 GB) is archived on Figshare:
+The full dataset (53,666 frames, ~11.6 GB) is archived on Figshare:
 
-> **DOI:** [10.6084/m9.figshare.33944731](https://doi.org/10.6084/m9.figshare.33944731)
+> **DOI:** [10.6084/m9.figshare.34834290](https://doi.org/10.6084/m9.figshare.34834290)
 
 The Minecraft world save (100 x 100 map) is available in this GitHub repository. To use it, paste the save folder into:
 ```
@@ -30,7 +30,6 @@ Malmo\Malmo-0.36.0-Windows-64bit_withBoost_Python3.6\Minecraft\run\saves
 
 | Script | Description |
 |--------|-------------|
-| `record_to_csv.py` | Converts `record.txt` to `trajectory.csv` with columns: frame_name, time, x, y, z, facing, pitch, speed |
 | `generate_metadata.py` | Generates `dataset_metadata.json` with structured dataset metadata |
 | `generate_readme.py` | Generates `README.md` for the dataset directory |
 
@@ -57,19 +56,6 @@ Malmo\Malmo-0.36.0-Windows-64bit_withBoost_Python3.6\Minecraft\run\saves
 py -3.6 multi_pitch_collector.py
 ```
 
-### Batch convert record.txt to trajectory.csv
-
-```bash
-py -3.6 record_to_csv.py "D:\path\to\city_vpr_dataset"
-```
-
-### Generate metadata and documentation
-
-```bash
-py -3.6 generate_metadata.py "D:\path\to\city_vpr_dataset"
-py -3.6 generate_readme.py "D:\path\to\city_vpr_dataset"
-```
-
 ### Generate visualizations
 
 ```bash
@@ -77,11 +63,6 @@ py -3.6 generate_city_map.py "D:\path\to\city_vpr_dataset"
 py -3.6 generate_route_maps.py "D:\path\to\city_vpr_dataset"
 ```
 
-### Run quality check
-
-```bash
-py -3.6 check_data_quality.py "D:\path\to\city_vpr_dataset"
-```
 
 ## Custom Data Collection
 
@@ -91,7 +72,7 @@ To collect your own data using this codebase, modify `multi_pitch_collector.py` 
 
 Download and install [Project Malmo](https://github.com/Microsoft/malmo) (Minecraft 1.11.2 + Python 3.6). See the [Malmo documentation](https://github.com/Microsoft/malmo/blob/master/doc/install_windows.md) for Windows setup.
 
-### 2. Load the CityVPR world save
+### 2. Load the City world save
 
 The Minecraft world save (100x100map) is included in this GitHub repository. Unzip and paste the `100x100map` save folder into:
 ```
@@ -142,7 +123,6 @@ BASE_WALK_SPEED = 4.317  # Minecraft base walking speed (blocks/sec at move=1.0)
 SPEED_MODES = [
     {'id': 1, 'name': 'speedMode_1', 'type': 'constant', 'base_speed': 1.0, 'desc': 'constant 1.0'},
     {'id': 2, 'name': 'speedMode_2', 'type': 'constant', 'base_speed': 0.6, 'desc': 'constant 0.6'},
-    {'id': 3, 'name': 'speedMode_3', 'type': 'accel', 'base_speed': 0.6, 'increment': 0.2, 'max_speed': 1.2, 'desc': '0.6 start +0.2 max 1.2'},
 ]
 
 PITCH_ANGLES = [
@@ -217,9 +197,9 @@ py -3.6 check_data_quality.py "city_vpr_dataset"
 
 ```
 Dataset Statistics:
-  Total frames: 57,349
+  Total frames: 53,666
   Navigation tasks: 132 (11 routes x 4 pitch angles x 3 speed modes)
-  Total size: ~12.25 GB
+  Total size: ~11.6 GB
   Image resolution: 1280 x 720 (PNG)
   Frame rate: 10 fps
   City size: 100 x 100 m
@@ -229,56 +209,23 @@ Dataset Statistics:
 Speed Modes:
   sm1 = constant 4.32
   sm2 = constant 2.59
-  sm3 = accelerating from 2.59 to 5.18
+  sm3 = accelerating from 2.59 to 6
 
-File naming:
-  city_vpr_smi_routej.zip  (i = speed mode 1-3, j = route 1-11)
-  city_vpr_metadata.zip    (auxiliary files)
+city_vpr_dataset/
+  └── speedMode_X/
+      └── routeY/
+          └── pitch_Z/
+              ├── rY_pitchZ_1.png
+              ├── rY_pitchZ_2.png
+              ├── ...
+              └── record.txt
 
-city_vpr_metadata.zip
-  ├── route_maps/              # 11 route map SVGs (top-down view)
-  ├── buildings.json           # Building positions and dimensions
-  ├── city_map.svg             # City road map (top-down view)
-  ├── data_quality_report.json # Quality check report
-  ├── dataset_metadata.json    # Structured metadata
-  ├── README.md
-  ├── routes.json              # Waypoint sequence for each of 11 routes
-  └── waypoints.json           # 32 waypoint coordinates
-
-city_vpr_smi_routej.zip (e.g. city_vpr_sm1_route1.zip)
-  ├── pitch_0/                 # Forward horizontal
-  │   ├── r1_pitch0_1.png      # Image frames
-  │   ├── ...
-  │   ├── record.txt           # timestamp, XYZ, facing, pitch, speed
-  │   └── trajectory.csv      # frame_name, time, x, y, z, facing, pitch, speed
-  ├── pitch_30/                # 30 degrees downward (same structure)
-  ├── pitch_60/                # 60 degrees downward (same structure)
-  └── pitch_90/                # Straight down (same structure)
-
-Trajectory Data Format (trajectory.csv):
+Trajectory Data Format (record.txt):
   frame_name | time(s) | x | y | z | facing(deg) | pitch(deg) | speed
 
 Data Collection Platform:
   Collected using Project Malmo (Microsoft) in Minecraft 1.11.2
 ```
-
-## Citation
-
-If you use this dataset or code in your research, please cite:
-
-```
-Zugang Chen, Shijie Guo (2026) A multi-pitch multi-speed dataset for embodied spatial cognition evaluation in a virtual urban environment. Figshare. `https://doi.org/10.6084/m9.figshare.33944731`
-```
-
-Also cite the Malmo platform:
-
-```
-Johnson M., Hofmann K., Hutton T., Bignell D. (2016) The Malmo Platform for Artificial Intelligence Experimentation. Proc. 25th International Joint Conference on Artificial Intelligence, Ed. Kambhampati S., p. 4246. AAAI Press, Palo Alto, California USA. https://github.com/Microsoft/malmo
-```
-
-## License
-
-- **Dataset**: [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/)
 
 ## Contact
 
